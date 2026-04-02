@@ -2,5 +2,6 @@ services:
   - type: web
     name: lost-found-school
     env: python
-    buildCommand: ""
+    buildCommand: "true"
     startCommand: python3 server.py
+    healthCheckPath: /api/health
