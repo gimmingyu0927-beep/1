@@ -1,6 +1,7 @@
 # 분실물 보관 및 신청 센터
 
 공용 서버 API와 SQLite 데이터베이스를 사용하는 학교용 분실물 관리 사이트입니다.
+관리자 로그인, 신청자 내역 조회, 사진 업로드, 분실 신고 등록 기능을 포함합니다.
 
 ## 실행 방법
 
@@ -17,9 +18,11 @@ python3 server.py
 - `styles.css`: 사무적인 흰색 UI 스타일
 - `app.js`: API 호출 기반 프런트엔드 로직
 - `data/lost_found.db`: 실행 시 자동 생성되는 데이터베이스
+- `data/uploads/`: 업로드된 이미지 저장 폴더
 
 ## API
 
+- `GET /api/summary`
 - `GET /api/locations`
 - `GET /api/items`
 - `GET /api/items/:id`
@@ -27,6 +30,14 @@ python3 server.py
 - `PUT /api/items/:id`
 - `DELETE /api/items/:id`
 - `POST /api/claims`
+- `POST /api/lost-reports`
+- `POST /api/admin/login`
+- `GET /api/admin/dashboard`
+
+## 관리자 비밀번호
+
+기본 관리자 비밀번호는 `admin1234` 입니다.
+운영 시에는 반드시 Render 환경변수 `ADMIN_PASSWORD` 로 변경하세요.
 
 ## 배포 메모
 
@@ -41,6 +52,6 @@ python3 server.py
 4. 배포 후 제공된 URL로 접속
 
 주의:
-- 현재 앱은 SQLite를 사용합니다.
-- Render 무료 플랜에서는 파일 저장소가 영구 보관되지 않을 수 있어서 데이터가 유지되지 않을 수 있습니다.
-- 실제 운영용이면 persistent disk가 가능한 플랜이나 외부 DB로 바꾸는 편이 맞습니다.
+- 현재 앱은 SQLite와 업로드 이미지 폴더를 함께 사용합니다.
+- Render에서는 persistent disk를 붙여야 데이터와 사진이 유지됩니다.
+- disk mount path 예시는 `/opt/render/project/src/data` 입니다.
