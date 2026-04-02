@@ -1,0 +1,6 @@
+services:
+  - type: web
+    name: lost-found-school
+    env: python
+    buildCommand: ""
+    startCommand: python3 server.py
