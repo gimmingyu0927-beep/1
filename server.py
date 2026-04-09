@@ -97,6 +97,7 @@ CONTENT_TYPE_EXTENSION_MAP = {
     "image/gif": ".gif",
     "image/webp": ".webp",
 }
+ITEM_STATUSES = {"pending", "approved", "rejected"}
 
 
 def now_utc():
@@ -105,6 +106,13 @@ def now_utc():
 
 def iso_now():
     return now_utc().isoformat()
+
+
+def normalize_item_status(value):
+    status = str(value or "").strip().lower()
+    if status not in ITEM_STATUSES:
+        raise ValueError("허용되지 않는 분실물 상태입니다.")
+    return status
 
 
 def get_db_connection():
@@ -136,6 +144,7 @@ def init_db():
               found_date TEXT NOT NULL,
               description TEXT NOT NULL,
               image_path TEXT,
+              status TEXT NOT NULL DEFAULT 'pending',
               created_at TEXT NOT NULL
             );
 
@@ -168,6 +177,10 @@ def init_db():
         )
 
         ensure_column(connection, "items", "image_path", "TEXT")
+        ensure_column(connection, "items", "status", "TEXT NOT NULL DEFAULT 'approved'")
+        connection.execute(
+            "UPDATE items SET status = 'approved' WHERE status IS NULL OR TRIM(status) = ''"
+        )
 
         item_count = connection.execute("SELECT COUNT(*) AS count FROM items").fetchone()["count"]
         if item_count == 0:
@@ -175,35 +188,64 @@ def init_db():
             connection.executemany(
                 """
                 INSERT INTO items (
-                  id, name, category, location, found_date, description, image_path, created_at
+                  id, name, category, location, found_date, description, image_path, status, created_at
                 )
                 VALUES (
-                  :id, :name, :category, :location, :found_date, :description, :image_path, :created_at
+                  :id, :name, :category, :location, :found_date, :description, :image_path, :status, :created_at
                 )
                 """,
-                [{**item, "created_at": created_at} for item in SAMPLE_ITEMS],
+                [{**item, "status": "approved", "created_at": created_at} for item in SAMPLE_ITEMS],
             )
 
 
 def get_summary():
     with get_db_connection() as connection:
-        item_count = connection.execute("SELECT COUNT(*) AS count FROM items").fetchone()["count"]
+        status_counts = {
+            row["status"]: row["count"]
+            for row in connection.execute(
+                """
+                SELECT status, COUNT(*) AS count
+                FROM items
+                GROUP BY status
+                """
+            ).fetchall()
+        }
+        approved_item_count = status_counts.get("approved", 0)
+        pending_item_count = status_counts.get("pending", 0)
+        rejected_item_count = status_counts.get("rejected", 0)
         claim_count = connection.execute("SELECT COUNT(*) AS count FROM claims").fetchone()["count"]
         lost_report_count = connection.execute(
             "SELECT COUNT(*) AS count FROM lost_reports"
         ).fetchone()["count"]
 
     return {
-        "itemCount": item_count,
+        "itemCount": approved_item_count,
+        "approvedItemCount": approved_item_count,
+        "pendingItemCount": pending_item_count,
+        "rejectedItemCount": rejected_item_count,
+        "totalItemCount": approved_item_count + pending_item_count + rejected_item_count,
         "claimCount": claim_count,
         "lostReportCount": lost_report_count,
     }
 
 
-def fetch_items():
+def fetch_items(include_hidden=False, statuses=None):
+    where_clauses = []
+    parameters = []
+
+    if statuses:
+        normalized_statuses = [normalize_item_status(status) for status in statuses]
+        placeholders = ", ".join("?" for _ in normalized_statuses)
+        where_clauses.append(f"items.status IN ({placeholders})")
+        parameters.extend(normalized_statuses)
+    elif not include_hidden:
+        where_clauses.append("items.status = 'approved'")
+
+    where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+
     with get_db_connection() as connection:
         rows = connection.execute(
-            """
+            f"""
             SELECT
               items.id,
               items.name,
@@ -212,21 +254,39 @@ def fetch_items():
               items.found_date,
               items.description,
               items.image_path,
+              items.status,
               items.created_at,
               COUNT(claims.id) AS claim_count
             FROM items
             LEFT JOIN claims ON claims.item_id = items.id
-            GROUP BY items.id
+            {where_sql}
+            GROUP BY
+              items.id,
+              items.name,
+              items.category,
+              items.location,
+              items.found_date,
+              items.description,
+              items.image_path,
+              items.status,
+              items.created_at
             ORDER BY items.found_date DESC, items.created_at DESC
-            """
+            """,
+            parameters,
         ).fetchall()
     return [dict(row) for row in rows]
 
 
-def fetch_item(item_id):
+def fetch_item(item_id, include_hidden=False):
+    where_sql = "WHERE items.id = ?"
+    parameters = [item_id]
+
+    if not include_hidden:
+        where_sql += " AND items.status = 'approved'"
+
     with get_db_connection() as connection:
         row = connection.execute(
-            """
+            f"""
             SELECT
               items.id,
               items.name,
@@ -235,14 +295,24 @@ def fetch_item(item_id):
               items.found_date,
               items.description,
               items.image_path,
+              items.status,
               items.created_at,
               COUNT(claims.id) AS claim_count
             FROM items
             LEFT JOIN claims ON claims.item_id = items.id
-            WHERE items.id = ?
-            GROUP BY items.id
+            {where_sql}
+            GROUP BY
+              items.id,
+              items.name,
+              items.category,
+              items.location,
+              items.found_date,
+              items.description,
+              items.image_path,
+              items.status,
+              items.created_at
             """,
-            (item_id,),
+            parameters,
         ).fetchone()
     return dict(row) if row else None
 
@@ -416,6 +486,7 @@ def create_item(payload, image_file):
         "found_date": payload["date"],
         "description": payload["description"],
         "image_path": image_path,
+        "status": "pending",
         "created_at": iso_now(),
     }
 
@@ -423,20 +494,20 @@ def create_item(payload, image_file):
         connection.execute(
             """
             INSERT INTO items (
-              id, name, category, location, found_date, description, image_path, created_at
+              id, name, category, location, found_date, description, image_path, status, created_at
             )
             VALUES (
-              :id, :name, :category, :location, :found_date, :description, :image_path, :created_at
+              :id, :name, :category, :location, :found_date, :description, :image_path, :status, :created_at
             )
             """,
             record,
         )
 
-    return fetch_item(record["id"])
+    return fetch_item(record["id"], include_hidden=True)
 
 
 def update_item(item_id, payload, image_file):
-    existing = fetch_item(item_id)
+    existing = fetch_item(item_id, include_hidden=True)
     if existing is None:
         raise ValueError("분실물을 찾을 수 없습니다.")
 
@@ -470,11 +541,26 @@ def update_item(item_id, payload, image_file):
             ),
         )
 
-    return fetch_item(item_id)
+    return fetch_item(item_id, include_hidden=True)
+
+
+def update_item_status(item_id, status):
+    normalized_status = normalize_item_status(status)
+    existing = fetch_item(item_id, include_hidden=True)
+    if existing is None:
+        raise ValueError("분실물을 찾을 수 없습니다.")
+
+    with get_db_connection() as connection:
+        connection.execute(
+            "UPDATE items SET status = ? WHERE id = ?",
+            (normalized_status, item_id),
+        )
+
+    return fetch_item(item_id, include_hidden=True)
 
 
 def delete_item(item_id):
-    existing = fetch_item(item_id)
+    existing = fetch_item(item_id, include_hidden=True)
     if existing is None:
         raise ValueError("분실물을 찾을 수 없습니다.")
 
@@ -487,7 +573,7 @@ def delete_item(item_id):
 def create_claim(payload):
     with get_db_connection() as connection:
         item_exists = connection.execute(
-            "SELECT 1 FROM items WHERE id = ?",
+            "SELECT 1 FROM items WHERE id = ? AND status = 'approved'",
             (payload["itemId"],),
         ).fetchone()
 
@@ -582,7 +668,7 @@ class LostFoundHandler(BaseHTTPRequestHandler):
         if path == "/api/items":
             return self.send_json({"items": fetch_items()})
         if len(segments) == 3 and segments[0] == "api" and segments[1] == "items":
-            item = fetch_item(segments[2])
+            item = fetch_item(segments[2], include_hidden=validate_admin_token(self.get_admin_token()))
             if item is None:
                 return self.send_json({"error": "분실물을 찾을 수 없습니다."}, status=HTTPStatus.NOT_FOUND)
             return self.send_json({"item": item})
@@ -594,6 +680,7 @@ class LostFoundHandler(BaseHTTPRequestHandler):
                     "summary": get_summary(),
                     "claims": fetch_claims(),
                     "lostReports": fetch_lost_reports(),
+                    "reviewItems": fetch_items(include_hidden=True, statuses=("pending", "rejected")),
                 }
             )
 
@@ -602,6 +689,7 @@ class LostFoundHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urlparse(self.path)
         path = parsed.path
+        segments = [segment for segment in path.split("/") if segment]
 
         try:
             if path == "/api/admin/login":
@@ -618,6 +706,18 @@ class LostFoundHandler(BaseHTTPRequestHandler):
                 payload, files = self.read_request_data()
                 item = create_item(validate_item(payload), files.get("image"))
                 return self.send_json({"item": item}, status=HTTPStatus.CREATED)
+
+            if (
+                len(segments) == 4
+                and segments[0] == "api"
+                and segments[1] == "items"
+                and segments[3] == "status"
+            ):
+                if not self.require_admin():
+                    return
+                payload = self.read_json()
+                item = update_item_status(segments[2], payload.get("status"))
+                return self.send_json({"item": item})
 
             if path == "/api/claims":
                 payload = self.read_json()

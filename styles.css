@@ -228,6 +228,14 @@ img {
   background: var(--surface-alt);
 }
 
+.primary-btn:disabled,
+.secondary-btn:disabled {
+  cursor: default;
+  color: #7a7a7a;
+  border-color: var(--line);
+  background: var(--surface);
+}
+
 .danger-btn {
   border-color: #7a7a7a;
 }
@@ -290,6 +298,21 @@ img {
   color: var(--text);
   font-size: 0.78rem;
   font-weight: 300;
+}
+
+.item-badge.status-pending {
+  border-color: #8d8d8d;
+  background: #f7f7f7;
+}
+
+.item-badge.status-approved {
+  border-color: #6f6f6f;
+  background: #f2f2f2;
+}
+
+.item-badge.status-rejected {
+  border-color: #b1b1b1;
+  background: #fbfbfb;
 }
 
 .item-image,

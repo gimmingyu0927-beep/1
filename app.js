@@ -5,6 +5,7 @@ const adminLoginForm = document.getElementById("adminLoginForm");
 const itemList = document.getElementById("itemList");
 const claimList = document.getElementById("claimList");
 const lostReportList = document.getElementById("lostReportList");
+const reviewItemList = document.getElementById("reviewItemList");
 const itemCount = document.getElementById("itemCount");
 const claimCount = document.getElementById("claimCount");
 const lostReportCount = document.getElementById("lostReportCount");
@@ -67,11 +68,13 @@ const DEFAULT_LOCATION_OPTIONS = [
 ];
 
 let items = [];
+let reviewItems = [];
 let locationOptions = [...DEFAULT_LOCATION_OPTIONS];
 let currentDetailId = null;
 let editingItemId = null;
 let editingItemImagePath = null;
 let adminToken = localStorage.getItem("lost-found-admin-token") || "";
+let adminSummary = null;
 
 async function requestJson(url, options = {}) {
   const nextOptions = { ...options };
@@ -136,6 +139,16 @@ function formatDateTime(value) {
   }).format(new Date(value));
 }
 
+function getItemStatusLabel(status) {
+  if (status === "approved") {
+    return "공개 중";
+  }
+  if (status === "rejected") {
+    return "반려";
+  }
+  return "승인 대기";
+}
+
 function renderLocationOptions() {
   const optionsMarkup = [
     '<option value="">위치를 선택하세요</option>',
@@ -150,7 +163,7 @@ function renderLocationOptions() {
 
 function renderClaimItemOptions() {
   if (items.length === 0) {
-    claimItemSelect.innerHTML = '<option value="">등록된 물품 없음</option>';
+    claimItemSelect.innerHTML = '<option value="">공개된 물품 없음</option>';
     return;
   }
 
@@ -174,7 +187,7 @@ function buildImageMarkup(imagePath, altText, className) {
 function renderItems() {
   if (items.length === 0) {
     itemList.innerHTML =
-      '<div class="empty-state">등록된 분실물이 없습니다. 위 폼에서 새 분실물을 추가하세요.</div>';
+      '<div class="empty-state">공개 승인된 분실물이 없습니다. 새 등록 건은 관리자 승인 후 목록에 나타납니다.</div>';
     renderClaimItemOptions();
     return;
   }
@@ -254,12 +267,17 @@ function renderAdminState() {
   adminGuest.classList.toggle("hidden", isAdmin);
   adminContent.classList.toggle("hidden", !isAdmin);
   adminStatusText.textContent = isAdmin
-    ? "관리자 로그인 상태입니다. 신청 내역과 분실 신고를 확인할 수 있습니다."
+    ? adminSummary
+      ? `관리자 로그인 상태입니다. 승인 대기 ${adminSummary.pendingItemCount}건, 반려 ${adminSummary.rejectedItemCount}건을 확인할 수 있습니다.`
+      : "관리자 로그인 상태입니다. 승인 대기 항목과 신청 내역을 확인할 수 있습니다."
     : "";
 
   if (!isAdmin) {
+    adminSummary = null;
+    reviewItems = [];
     claimList.innerHTML = "";
     lostReportList.innerHTML = "";
+    reviewItemList.innerHTML = "";
   }
 }
 
@@ -320,6 +338,72 @@ function renderLostReports(reports) {
     .join("");
 }
 
+function renderReviewItems(nextReviewItems) {
+  reviewItems = nextReviewItems;
+
+  if (reviewItems.length === 0) {
+    reviewItemList.innerHTML =
+      '<div class="empty-state">검토 대기 중이거나 반려된 분실물 등록이 없습니다.</div>';
+    return;
+  }
+
+  reviewItemList.innerHTML = reviewItems
+    .map(
+      (item) => `
+        <article class="record-item">
+          ${buildImageMarkup(item.image_path, item.name, "record-image")}
+          <div class="record-title">
+            <strong>${escapeHtml(item.name)}</strong>
+            <span class="item-badge status-${escapeHtml(item.status)}">${getItemStatusLabel(item.status)}</span>
+          </div>
+          <div class="record-meta">
+            <span>${escapeHtml(item.category)}</span>
+            <span>${escapeHtml(item.location)}</span>
+            <span>${formatDate(item.found_date)}</span>
+          </div>
+          <div class="record-body">
+            <p><strong>설명</strong> ${escapeHtml(item.description)}</p>
+          </div>
+          <div class="detail-actions">
+            <button
+              class="primary-btn"
+              type="button"
+              data-review-action="approve"
+              data-id="${item.id}"
+            >
+              공개 승인
+            </button>
+            <button
+              class="secondary-btn"
+              type="button"
+              data-review-action="reject"
+              data-id="${item.id}"
+            >
+              반려
+            </button>
+            <button
+              class="secondary-btn"
+              type="button"
+              data-review-action="edit"
+              data-id="${item.id}"
+            >
+              수정
+            </button>
+            <button
+              class="secondary-btn danger-btn"
+              type="button"
+              data-review-action="delete"
+              data-id="${item.id}"
+            >
+              삭제
+            </button>
+          </div>
+        </article>
+      `,
+    )
+    .join("");
+}
+
 async function loadLocations() {
   const data = await requestJson("/api/locations");
   locationOptions = data.locations;
@@ -342,8 +426,11 @@ async function loadAdminDashboard() {
     headers: getAdminHeaders(),
   });
 
+  adminSummary = data.summary;
+  renderAdminState();
   renderClaims(data.claims);
   renderLostReports(data.lostReports);
+  renderReviewItems(data.reviewItems);
   renderSummary(data.summary);
 }
 
@@ -368,7 +455,9 @@ async function refreshAllData() {
 }
 
 async function openDetail(itemId) {
-  const data = await requestJson(`/api/items/${itemId}`);
+  const data = await requestJson(`/api/items/${itemId}`, {
+    headers: adminToken ? getAdminHeaders() : {},
+  });
   const item = data.item;
   const adminActions = adminToken
     ? `
@@ -403,6 +492,16 @@ async function openDetail(itemId) {
         <span class="detail-label">안내</span>
         <p>신청자 이름, 연락처, 메모는 관리자 확인 센터에서만 조회할 수 있습니다.</p>
       </div>
+      ${
+        adminToken
+          ? `
+            <div class="detail-row">
+              <span class="detail-label">공개 상태</span>
+              <strong>${getItemStatusLabel(item.status)}</strong>
+            </div>
+          `
+          : ""
+      }
       <div class="detail-actions">
         <button class="primary-btn" type="button" id="applyFromModal">이 물품 신청하기</button>
         ${adminActions}
@@ -484,7 +583,11 @@ itemForm.addEventListener("submit", async (event) => {
     const editMode = Boolean(editingItemId);
     setCreateMode();
     await refreshAllData();
-    showToast(editMode ? "분실물이 수정되었습니다." : "분실물이 등록되었습니다.");
+    showToast(
+      editMode
+        ? "분실물이 수정되었습니다."
+        : "분실물이 접수되었습니다. 관리자 승인 후 공개됩니다.",
+    );
   } catch (error) {
     if (error.status === 401) {
       adminToken = "";
@@ -587,6 +690,70 @@ itemList.addEventListener("click", async (event) => {
   }
 });
 
+reviewItemList.addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-review-action]");
+  if (!button) {
+    return;
+  }
+
+  const itemId = button.dataset.id;
+  const action = button.dataset.reviewAction;
+  const item = reviewItems.find((entry) => entry.id === itemId);
+
+  if (!item) {
+    return;
+  }
+
+  try {
+    if (action === "edit") {
+      setEditMode(item);
+      itemForm.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+
+    if (action === "delete") {
+      const shouldDelete = window.confirm("이 등록 항목을 삭제하시겠습니까?");
+      if (!shouldDelete) {
+        return;
+      }
+
+      await requestJson(`/api/items/${itemId}`, {
+        method: "DELETE",
+        headers: getAdminHeaders(),
+      });
+
+      if (editingItemId === itemId) {
+        setCreateMode();
+      }
+
+      await refreshAllData();
+      showToast("등록 항목이 삭제되었습니다.");
+      return;
+    }
+
+    const nextStatus = action === "approve" ? "approved" : "rejected";
+    await requestJson(`/api/items/${itemId}/status`, {
+      method: "POST",
+      headers: getAdminHeaders(),
+      body: JSON.stringify({ status: nextStatus }),
+    });
+    await refreshAllData();
+    showToast(
+      nextStatus === "approved"
+        ? "분실물이 공개 목록에 반영되었습니다."
+        : "분실물 등록이 반려되었습니다.",
+    );
+  } catch (error) {
+    if (error.status === 401) {
+      adminToken = "";
+      localStorage.removeItem("lost-found-admin-token");
+      renderAdminState();
+      setCreateMode();
+    }
+    showToast(error.message);
+  }
+});
+
 cancelEditButton.addEventListener("click", setCreateMode);
 closeModalBtn.addEventListener("click", closeModal);
 
@@ -619,7 +786,7 @@ async function bootstrap() {
     await refreshPublicData();
   } catch (error) {
     itemList.innerHTML =
-      '<div class="empty-state">서버 연결 후 분실물 목록을 불러올 수 있습니다.</div>';
+      '<div class="empty-state">서버 연결 후 승인된 분실물 목록을 불러올 수 있습니다.</div>';
     showToast("서버 연결에 실패했습니다.");
   }
 

@@ -2,6 +2,7 @@
 
 공용 서버 API와 SQLite 데이터베이스를 사용하는 학교용 분실물 관리 사이트입니다.
 관리자 로그인, 신청자 내역 조회, 사진 업로드, 분실 신고 등록 기능을 포함합니다.
+일반 사용자가 등록한 분실물은 관리자 승인 후에만 공개 목록에 나타납니다.
 
 ## 실행 방법
 
@@ -27,6 +28,7 @@ python3 server.py
 - `GET /api/items`
 - `GET /api/items/:id`
 - `POST /api/items`
+- `POST /api/items/:id/status`
 - `PUT /api/items/:id`
 - `DELETE /api/items/:id`
 - `POST /api/claims`
@@ -38,6 +40,7 @@ python3 server.py
 
 기본 관리자 비밀번호는 `admin1234` 입니다.
 운영 시에는 반드시 Render 환경변수 `ADMIN_PASSWORD` 로 변경하세요.
+예: `ADMIN_PASSWORD=학교에서 정한 관리자 비밀번호`
 
 ## 배포 메모
 
